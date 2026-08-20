@@ -22,7 +22,9 @@ class Ruta extends Model
     protected function casts(): array
     {
         return [
-            'numero_peajes' => 'integer'
+            'numero_peajes' => 'integer',
+            'distancia_estimada_km' => 'decimal:2',
+            'puntos_control' => 'array',
         ];
     }
 
@@ -36,9 +38,4 @@ class Ruta extends Model
         return $this->hasMany(ControlViaje::class);
     }
 
-    public function baremoCombustible()
-    {
-        return $this->hasMany(BaremoCombustible::class);
-    }
-    
 }

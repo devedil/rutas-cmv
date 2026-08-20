@@ -3,14 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Models\RelacionViatico;
-use App\Models\SolicitudViatico;
+use App\Models\RelacionViaticoGasto;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class RelacionViaticoController extends Controller
 {
     public function index(Request $request)
     {
-        $query = RelacionViatico::with('solicitud');
+        $query = RelacionViatico::with(['solicitud.chofer', 'solicitud.vehiculo']);
 
         if ($request->filled('estatus')) {
             $query->where('estatus', $request->estatus);
@@ -19,61 +22,102 @@ class RelacionViaticoController extends Controller
         return response()->json($query->latest()->paginate(20));
     }
 
-    public function store(Request $request)
-    {
-        $validated = $request->validate([
-            'solicitud_viatico_id' => ['required', 'exists:solicitud_viaticos,id', 'unique:relacion_viaticos,solicitud_viatico_id'],
-            'fecha_rendicion' => ['required', 'date'],
-            'comida_gastado' => ['required', 'numeric', 'min:0'],
-            'peaje_gastado' => ['required', 'numeric', 'min:0'],
-            'caletero_gastado' => ['required', 'numeric', 'min:0'],
-            'otros_gastado' => ['required', 'numeric', 'min:0'],
-            'comis_transf_gastado' => ['required', 'numeric', 'min:0'],
-            'gasoil_gastado' => ['required', 'numeric', 'min:0'],
-        ]);
-
-        $solicitud = SolicitudViatico::findOrFail($validated['solicitud_viatico_id']);
-
-        $relacion = RelacionViatico::create([
-            ...$validated,
-            ...$this->calcularTotales($validated, $solicitud),
-            'estatus' => 'pendiente_revision',
-        ]);
-
-        return response()->json($relacion->load('solicitud'), 201);
-    }
-
     public function show(RelacionViatico $relacionViatico)
     {
-        return response()->json($relacionViatico->load('solicitud.chofer', 'solicitud.vehiculo'));
+        $relacionViatico->load([
+            'solicitud.chofer',
+            'solicitud.vehiculo',
+            'solicitud.ruta',
+            'gastos' => fn ($q) => $q->orderBy('fecha_gasto'),
+            'revisadoPor',
+        ]);
+
+        return response()->json([
+            ...$relacionViatico->toArray(),
+            'comparativo' => $this->comparativoPorCategoria($relacionViatico),
+        ]);
     }
 
-    public function update(Request $request, RelacionViatico $relacionViatico)
+    /**
+     * Devuelve (o crea de forma idempotente) la rendición asociada a una solicitud.
+     * Útil para navegar desde el detalle de la solicitud al módulo de rendiciones.
+     */
+    public function porSolicitud(int $solicitudId)
     {
+        $relacion = RelacionViatico::firstOrCreate(
+            ['solicitud_viatico_id' => $solicitudId],
+            ['estatus' => 'en_progreso', 'total_gastado' => 0, 'saldo_restante' => 0]
+        );
+
+        return response()->json(['id' => $relacion->id]);
+    }
+
+    public function agregarGasto(Request $request, RelacionViatico $relacionViatico)
+    {
+        abort_if($relacionViatico->estatus === 'aprobada', 422, 'La rendición ya fue aprobada, no se pueden agregar gastos.');
+
         $validated = $request->validate([
-            'comida_gastado' => ['sometimes', 'numeric', 'min:0'],
-            'peaje_gastado' => ['sometimes', 'numeric', 'min:0'],
-            'caletero_gastado' => ['sometimes', 'numeric', 'min:0'],
-            'otros_gastado' => ['sometimes', 'numeric', 'min:0'],
-            'comis_transf_gastado' => ['sometimes', 'numeric', 'min:0'],
-            'gasoil_gastado' => ['sometimes', 'numeric', 'min:0'],
+            'tipo_gasto' => ['required', 'in:comida,peaje,combustible,comision_transferencia,otros'],
+            'fecha_gasto' => ['required', 'date'],
+            'monto' => ['required', 'numeric', 'gt:0'],
+            'descripcion' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $datosCompletos = array_merge($relacionViatico->only([
-            'comida_gastado', 'peaje_gastado', 'caletero_gastado',
-            'otros_gastado', 'comis_transf_gastado', 'gasoil_gastado',
-        ]), $validated);
+        DB::transaction(function () use ($validated, $relacionViatico) {
+            $relacionViatico->gastos()->create($validated);
+            $this->recalcularTotales($relacionViatico);
+        });
 
-        $relacionViatico->update([
-            ...$validated,
-            ...$this->calcularTotales($datosCompletos, $relacionViatico->solicitud),
+        return response()->json($this->showResponse($relacionViatico->fresh()));
+    }
+
+    public function eliminarGasto(RelacionViatico $relacionViatico, RelacionViaticoGasto $gasto)
+    {
+        abort_unless($gasto->relacion_viatico_id === $relacionViatico->id, 404);
+        abort_if($relacionViatico->estatus === 'aprobada', 422, 'La rendición ya fue aprobada, no se pueden eliminar gastos.');
+
+        DB::transaction(function () use ($gasto, $relacionViatico) {
+            $gasto->delete();
+            $this->recalcularTotales($relacionViatico);
+        });
+
+        return response()->json($this->showResponse($relacionViatico->fresh()));
+    }
+
+    public function subirFotoSaldo(Request $request, RelacionViatico $relacionViatico, string $momento)
+    {
+        abort_unless(in_array($momento, ['inicial', 'final']), 404);
+
+        $validated = $request->validate([
+            'foto' => ['required', 'image', 'max:5120'],
         ]);
 
-        return response()->json($relacionViatico->load('solicitud'));
+        $campo = $momento === 'inicial' ? 'foto_saldo_inicial' : 'foto_saldo_final';
+
+        if ($relacionViatico->{$campo}) {
+            Storage::disk('public')->delete($relacionViatico->{$campo});
+        }
+
+        $ruta = $request->file('foto')->store('relacion-viaticos', 'public');
+
+        $relacionViatico->update([$campo => $ruta]);
+
+        return response()->json($this->showResponse($relacionViatico->fresh()));
+    }
+
+    public function enviarRevision(RelacionViatico $relacionViatico)
+    {
+        abort_unless($relacionViatico->estatus === 'en_progreso', 422, 'La rendición ya fue enviada a revisión.');
+
+        $relacionViatico->update(['estatus' => 'pendiente_revision']);
+
+        return response()->json($this->showResponse($relacionViatico->fresh()));
     }
 
     public function revisar(Request $request, RelacionViatico $relacionViatico)
     {
+        abort_unless($relacionViatico->estatus === 'pendiente_revision', 422, 'Esta rendición no está pendiente de revisión.');
+
         $request->validate([
             'estatus' => ['required', 'in:aprobada,rechazada'],
             'observaciones' => ['nullable', 'string'],
@@ -90,24 +134,100 @@ class RelacionViaticoController extends Controller
             $relacionViatico->solicitud->update(['estatus' => 'cerrada']);
         }
 
-        return response()->json($relacionViatico->load('revisadoPor'));
+        return response()->json($this->showResponse($relacionViatico->fresh()));
     }
 
-    private function calcularTotales(array $datos, SolicitudViatico $solicitud): array
+    public function descargarPdf(RelacionViatico $relacionViatico)
     {
-        $totalGastado = $datos['comida_gastado'] 
-            + $datos['peaje_gastado'] 
-            + $datos['caletero_gastado']
-            + $datos['otros_gastado'] 
-            + $datos['comis_transf_gastado'] 
-            + $datos['gasoil_gastado'];
+        $relacionViatico->load([
+            'solicitud.chofer',
+            'solicitud.vehiculo',
+            'solicitud.ruta',
+            'gastos' => fn ($q) => $q->orderBy('fecha_gasto'),
+        ]);
 
-        $dineroDisponible = $solicitud->saldo_tarjeta + $solicitud->recargos_tarjeta;
-        $saldoRestante = $dineroDisponible - $totalGastado;
+        $pdf = Pdf::loadView('reportes.relacion-viatico', [
+            'relacion' => $relacionViatico,
+            'comparativo' => $this->comparativoPorCategoria($relacionViatico),
+        ])->setPaper('letter', 'portrait');
+
+        return $pdf->download("rendicion-viaticos-{$relacionViatico->solicitud->codigo}.pdf");
+    }
+
+    /**
+     * Recalcula el total gastado y el saldo restante en base a los gastos
+     * individuales registrados, comparándolos contra el dinero disponible
+     * en la tarjeta (saldo inicial + recargos) de la solicitud.
+     */
+    private function recalcularTotales(RelacionViatico $relacionViatico): void
+    {
+        $relacionViatico->loadMissing('solicitud');
+
+        $totalGastado = $relacionViatico->gastos()->sum('monto');
+        $dineroDisponible = $relacionViatico->solicitud->saldo_tarjeta + $relacionViatico->solicitud->recargos_tarjeta;
+
+        $relacionViatico->update([
+            'total_gastado' => $totalGastado,
+            'saldo_restante' => $dineroDisponible - $totalGastado,
+        ]);
+    }
+
+    /**
+     * Compara lo gastado por categoría contra lo precargado en la solicitud
+     * (solo aplica a peaje, comida y combustible, que son las categorías
+     * que tienen un monto precargado en la solicitud original).
+     */
+    private function comparativoPorCategoria(RelacionViatico $relacionViatico): array
+    {
+        $relacionViatico->loadMissing(['solicitud', 'gastos']);
+        $solicitud = $relacionViatico->solicitud;
+
+        $gastadoPorTipo = $relacionViatico->gastos
+            ->groupBy('tipo_gasto')
+            ->map(fn ($grupo) => (float) $grupo->sum('monto'));
+
+        $categorias = [
+            'peaje' => (float) $solicitud->monto_peaje_precargado,
+            'comida' => (float) $solicitud->monto_comida_precargado,
+            'combustible' => (float) $solicitud->monto_combustible_precargado,
+        ];
+
+        $comparativo = [];
+        foreach ($categorias as $tipo => $precargado) {
+            $gastado = (float) ($gastadoPorTipo[$tipo] ?? 0);
+            $comparativo[$tipo] = [
+                'precargado' => round($precargado, 2),
+                'gastado' => round($gastado, 2),
+                'diferencia' => round($precargado - $gastado, 2), // positivo = sobró, negativo = se excedió
+            ];
+        }
+
+        // Comisión de transferencia y otros no tienen contraparte precargada,
+        // solo se informa lo gastado.
+        foreach (['comision_transferencia', 'otros'] as $tipo) {
+            $comparativo[$tipo] = [
+                'precargado' => null,
+                'gastado' => round((float) ($gastadoPorTipo[$tipo] ?? 0), 2),
+                'diferencia' => null,
+            ];
+        }
+
+        return $comparativo;
+    }
+
+    private function showResponse(RelacionViatico $relacionViatico): array
+    {
+        $relacionViatico->load([
+            'solicitud.chofer',
+            'solicitud.vehiculo',
+            'solicitud.ruta',
+            'gastos' => fn ($q) => $q->orderBy('fecha_gasto'),
+            'revisadoPor',
+        ]);
 
         return [
-            'total_gastado' => $totalGastado,
-            'saldo_restante' => $saldoRestante,
+            ...$relacionViatico->toArray(),
+            'comparativo' => $this->comparativoPorCategoria($relacionViatico),
         ];
     }
 }

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use App\Models\SolicitudViatico;
 
 class RelacionViatico extends Model
 {
@@ -13,15 +14,10 @@ class RelacionViatico extends Model
 
     protected $fillable = [
         'solicitud_viatico_id',
-        'fecha_rendicion',
-        'comida_gastado',
-        'peaje_gastado',
-        'caletero_gastado',
-        'otros_gastado',
-        'comis_transf_gastado',
-        'gasoil_gastado',
+        'foto_saldo_inicial',
+        'foto_saldo_final',
         'total_gastado',
-        'saldo_restante', // NUEVO (Reemplaza a saldo y saldo_a_favor_de)
+        'saldo_restante',
         'estatus',
         'revisado_por',
         'revisado_at',
@@ -31,16 +27,20 @@ class RelacionViatico extends Model
     protected function casts(): array
     {
         return [
-            'fecha_rendicion' => 'date',
             'revisado_at' => 'datetime',
             'total_gastado' => 'decimal:2',
-            'saldo_restante' => 'decimal:2', // Caseteo para asegurar los decimales
+            'saldo_restante' => 'decimal:2',
         ];
     }
 
     public function solicitud()
     {
         return $this->belongsTo(SolicitudViatico::class, 'solicitud_viatico_id');
+    }
+
+    public function gastos()
+    {
+        return $this->hasMany(RelacionViaticoGasto::class);
     }
 
     public function revisadoPor()

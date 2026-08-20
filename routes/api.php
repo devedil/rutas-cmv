@@ -80,7 +80,7 @@ Route::middleware('auth:sanctum')->group(function () {
             ->parameters(['baremos-combustible' => 'baremoCombustible']);
     });
 
-    /*
+ /*
     |----------------------------------------------------------------------
     | Módulo Viáticos
     |----------------------------------------------------------------------
@@ -116,14 +116,15 @@ Route::middleware('auth:sanctum')->group(function () {
     // 3. CREACIÓN Y GESTIÓN DE RELACIONES (RENDICIÓN)
     // ==========================================
     Route::middleware('permission:viaticos.rendir')->group(function () {
-        Route::post('/relaciones-viaticos', [RelacionViaticoController::class, 'store']);
-        Route::patch('/relaciones-viaticos/{relacionViatico}', [RelacionViaticoController::class, 'update']);
-        // NUEVO: Endpoint para que el trabajador pueda eliminar una relación en borrador
-        Route::delete('/relaciones-viaticos/{relacionViatico}', [RelacionViaticoController::class, 'destroy']);
+        // Gestión de Gastos Individuales
+        Route::post('/relaciones-viaticos/{relacionViatico}/gastos', [RelacionViaticoController::class, 'agregarGasto']);
+        Route::delete('/relaciones-viaticos/{relacionViatico}/gastos/{gasto}', [RelacionViaticoController::class, 'eliminarGasto']);
         
-        // NUEVO: Endpoints para manejar comprobantes (facturas) si los subes aparte
-        // Route::post('/relaciones-viaticos/{relacionViatico}/comprobantes', [RelacionViaticoController::class, 'subirComprobante']);
-        // Route::delete('/relaciones-viaticos/{relacionViatico}/comprobantes/{comprobante}', [RelacionViaticoController::class, 'eliminarComprobante']);
+        // Fotos de saldo
+        Route::post('/relaciones-viaticos/{relacionViatico}/foto/{momento}', [RelacionViaticoController::class, 'subirFotoSaldo']);
+        
+        // Flujo de estados
+        Route::patch('/relaciones-viaticos/{relacionViatico}/enviar-revision', [RelacionViaticoController::class, 'enviarRevision']);
     });
 
     // ==========================================
@@ -131,9 +132,6 @@ Route::middleware('auth:sanctum')->group(function () {
     // ==========================================
     Route::middleware('permission:viaticos.revisar')->group(function () {
         Route::patch('/relaciones-viaticos/{relacionViatico}/revisar', [RelacionViaticoController::class, 'revisar']);
-        // NUEVO: Aprobar o rechazar la relación final después de revisarla
-        // Route::patch('/relaciones-viaticos/{relacionViatico}/aprobar', [RelacionViaticoController::class, 'aprobar']);
-        // Route::patch('/relaciones-viaticos/{relacionViatico}/rechazar', [RelacionViaticoController::class, 'rechazar']);
     });
 
     // ==========================================
@@ -146,11 +144,13 @@ Route::middleware('auth:sanctum')->group(function () {
         
         // Relaciones
         Route::get('/relaciones-viaticos', [RelacionViaticoController::class, 'index']);
+        
+        // ATENCIÓN: Esta ruta debe ir antes de {relacionViatico} para que no sea interceptada como un ID
+        Route::get('/relaciones-viaticos/por-solicitud/{solicitud}', [RelacionViaticoController::class, 'porSolicitud']);
+        
         Route::get('/relaciones-viaticos/{relacionViatico}', [RelacionViaticoController::class, 'show']);
-        // NUEVO: PDF de la relación
         Route::get('/relaciones-viaticos/{relacionViatico}/pdf', [RelacionViaticoController::class, 'descargarPdf']);
     });
-
     
     /*
     |----------------------------------------------------------------------

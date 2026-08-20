@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
 use App\Models\BaremoSobrecargo;
+use App\Models\RelacionViatico;
 
 class SolicitudViaticoController extends Controller
 {
@@ -71,7 +72,7 @@ class SolicitudViaticoController extends Controller
         ]);
     }
 
-    public function store(Request $request)
+public function store(Request $request)
     {
         $validated = $request->validate([
             'chofer_id' => ['required', 'exists:choferes,id'],
@@ -104,7 +105,7 @@ class SolicitudViaticoController extends Controller
             $montoADepositar = max(0, $montos['total'] - $validated['saldo_tarjeta']);
             $codigo = $this->generarCodigo();
 
-            return SolicitudViatico::create([
+            $solicitud = SolicitudViatico::create([
                 'codigo' => $codigo,
                 'chofer_id' => $validated['chofer_id'],
                 'vehiculo_id' => $validated['vehiculo_id'],
@@ -125,11 +126,22 @@ class SolicitudViaticoController extends Controller
                 'monto_a_depositar' => $montoADepositar,
                 'estatus' => 'pendiente',
             ]);
+
+            // La rendición de gastos nace junto con la solicitud, en un módulo aparte.
+            RelacionViatico::create([
+                'solicitud_viatico_id' => $solicitud->id,
+                'estatus' => 'en_progreso',
+                'total_gastado' => 0,
+                'saldo_restante' => $solicitud->saldo_tarjeta + $solicitud->recargos_tarjeta,
+            ]);
+
+            return $solicitud;
         });
 
         return response()->json($solicitud->load(['chofer', 'vehiculo', 'ruta']), 201);
     }
 
+    
     public function show($id)
     {
         // Ya no se cargan relaciones de baremo desde la ruta (ruta.baremoComida / ruta.baremoPeaje);

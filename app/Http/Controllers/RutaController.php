@@ -26,6 +26,7 @@ class RutaController extends Controller
             'origen' => ['required', 'string'],
             'destino' => ['required', 'string'],
             'distancia_estimada_km' => ['nullable', 'numeric', 'min:0'],
+            'numero_peajes' => ['required', 'integer', 'min:0'],
             'puntos_control' => ['nullable', 'array'],
             'estatus' => ['sometimes', 'in:activa,inactiva'],
         ]);
@@ -37,11 +38,11 @@ class RutaController extends Controller
 
     public function show(Ruta $ruta)
     {
+        // Ya no se cargan relaciones de baremo — son catálogos independientes,
+        // no anclados a la ruta.
         $ruta->load([
             'solicitudesViaticos' => fn ($q) => $q->with(['chofer', 'vehiculo'])->latest('fecha_solicitud'),
             'controlViajes' => fn ($q) => $q->with(['chofer', 'vehiculo'])->latest('fecha_inicio'),
-            'baremoPeaje' => fn ($q) => $q->where('activo', true),
-            'baremoCombustible' => fn ($q) => $q->where('activo', true),
         ]);
 
         return response()->json($ruta);
@@ -54,6 +55,7 @@ class RutaController extends Controller
             'origen' => ['sometimes', 'string'],
             'destino' => ['sometimes', 'string'],
             'distancia_estimada_km' => ['nullable', 'numeric', 'min:0'],
+            'numero_peajes' => ['sometimes', 'integer', 'min:0'],
             'puntos_control' => ['nullable', 'array'],
             'estatus' => ['sometimes', 'in:activa,inactiva'],
         ]);
@@ -75,8 +77,6 @@ class RutaController extends Controller
         $ruta->load([
             'solicitudesViaticos' => fn ($q) => $q->with(['chofer', 'vehiculo', 'relacionViatico'])->latest('fecha_solicitud'),
             'controlViajes' => fn ($q) => $q->with(['chofer', 'vehiculo'])->latest('fecha_inicio'),
-            'baremoPeaje' => fn ($q) => $q->where('activo', true),
-            'baremoCombustible' => fn ($q) => $q->where('activo', true),
         ]);
 
         $pdf = Pdf::loadView('reportes.ruta', ['ruta' => $ruta])
