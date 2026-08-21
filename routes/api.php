@@ -11,6 +11,7 @@ use App\Http\Controllers\ResumenSurtidoController;
 use App\Http\Controllers\RutaController;
 use App\Http\Controllers\SolicitudViaticoController;
 use App\Http\Controllers\VehiculoController;
+use App\Http\Controllers\TasaCambioController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -181,5 +182,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/rutas', [RutaController::class, 'index']);
     Route::get('/rutas/{ruta}', [RutaController::class, 'show']);
     Route::get('/rutas/{ruta}/reporte-pdf', [RutaController::class, 'reportePdf']);
-});
+    });
+
+    // ==========================================
+    // 7. TASA DE CAMBIO (USD a Bs)
+    // ==========================================
+
+
+Route::get('tasa-cambio/actual', [TasaCambioController::class, 'actual']);
 });

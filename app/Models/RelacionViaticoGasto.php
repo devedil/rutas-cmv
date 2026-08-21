@@ -15,7 +15,9 @@ class RelacionViaticoGasto extends Model
         'relacion_viatico_id',
         'tipo_gasto',
         'fecha_gasto',
-        'monto',
+        'monto_bs',
+        'tasa_cambio',
+        'monto_usd',
         'descripcion',
     ];
 
@@ -23,7 +25,9 @@ class RelacionViaticoGasto extends Model
     {
         return [
             'fecha_gasto' => 'date',
-            'monto' => 'decimal:2',
+            'monto_bs' => 'decimal:2',
+            'tasa_cambio' => 'decimal:4',
+            'monto_usd' => 'decimal:2',
         ];
     }
 

@@ -35,6 +35,11 @@ class SolicitudViatico extends Model
         'aprobado_por',
         'aprobado_at',
         'observaciones',
+        'tasa_cambio_solicitud',
+        'monto_peaje_precargado_bs',
+        'monto_comida_precargado_bs',
+        'monto_combustible_precargado_bs',
+        'monto_total_precargado_bs',
     ];
 
     protected function casts(): array
@@ -53,7 +58,12 @@ class SolicitudViatico extends Model
             'monto_combustible_precargado' => 'decimal:2',
             'monto_total_precargado' => 'decimal:2',
             'monto_a_depositar' => 'decimal:2',
-            'detalle_comidas' => 'array', // <-- RENOMBRADO
+            'detalle_comidas' => 'array',
+            'tasa_cambio_solicitud' => 'decimal:4',
+            'monto_peaje_precargado_bs' => 'decimal:2',
+            'monto_comida_precargado_bs' => 'decimal:2',
+            'monto_combustible_precargado_bs' => 'decimal:2',
+            'monto_total_precargado_bs' => 'decimal:2',
         ];
     }
 

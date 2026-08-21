@@ -6,11 +6,16 @@ use App\Models\RelacionViatico;
 use App\Models\RelacionViaticoGasto;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use App\Services\TasaCambioService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Carbon\Carbon;
 
 class RelacionViaticoController extends Controller
 {
+
+  public function __construct(private TasaCambioService $tasaCambioService) {}
+
     public function index(Request $request)
     {
         $query = RelacionViatico::with(['solicitud.chofer', 'solicitud.vehiculo']);
@@ -52,27 +57,40 @@ class RelacionViaticoController extends Controller
         return response()->json(['id' => $relacion->id]);
     }
 
-    public function agregarGasto(Request $request, RelacionViatico $relacionViatico)
+ public function agregarGasto(Request $request, RelacionViatico $relacionViatico)
     {
         abort_if($relacionViatico->estatus === 'aprobada', 422, 'La rendición ya fue aprobada, no se pueden agregar gastos.');
 
         $validated = $request->validate([
             'tipo_gasto' => ['required', 'in:comida,peaje,combustible,comision_transferencia,otros'],
             'fecha_gasto' => ['required', 'date'],
-            'monto' => ['required', 'numeric', 'gt:0'],
+            'monto_bs' => ['required', 'numeric', 'gt:0'],
             'descripcion' => ['nullable', 'string', 'max:255'],
         ]);
 
         DB::transaction(function () use ($validated, $relacionViatico) {
-            $relacionViatico->gastos()->create($validated);
+            $fechaGasto = Carbon::parse($validated['fecha_gasto']);
+            $tasaInfo = $this->tasaCambioService->obtenerTasaDelDia($fechaGasto);
+
+            $relacionViatico->gastos()->create([
+                'tipo_gasto' => $validated['tipo_gasto'],
+                'fecha_gasto' => $validated['fecha_gasto'],
+                'monto_bs' => $validated['monto_bs'],
+                'tasa_cambio' => $tasaInfo['tasa'],
+                'monto_usd' => $tasaInfo['tasa'] > 0 ? round($validated['monto_bs'] / $tasaInfo['tasa'], 2) : 0,
+                'descripcion' => $validated['descripcion'] ?? null,
+            ]);
+
             $this->recalcularTotales($relacionViatico);
         });
 
         return response()->json($this->showResponse($relacionViatico->fresh()));
     }
 
+
     public function eliminarGasto(RelacionViatico $relacionViatico, RelacionViaticoGasto $gasto)
     {
+        // ... SIN CAMBIOS
         abort_unless($gasto->relacion_viatico_id === $relacionViatico->id, 404);
         abort_if($relacionViatico->estatus === 'aprobada', 422, 'La rendición ya fue aprobada, no se pueden eliminar gastos.');
 
@@ -83,6 +101,7 @@ class RelacionViaticoController extends Controller
 
         return response()->json($this->showResponse($relacionViatico->fresh()));
     }
+
 
     public function subirFotoSaldo(Request $request, RelacionViatico $relacionViatico, string $momento)
     {
@@ -163,14 +182,17 @@ class RelacionViaticoController extends Controller
     {
         $relacionViatico->loadMissing('solicitud');
 
-        $totalGastado = $relacionViatico->gastos()->sum('monto');
-        $dineroDisponible = $relacionViatico->solicitud->saldo_tarjeta + $relacionViatico->solicitud->recargos_tarjeta;
+        // El total gastado y saldo restante se calculan en USD (moneda base de comparación
+        // con lo precargado en la solicitud), sumando el equivalente en USD de cada gasto.
+        $totalGastadoUsd = $relacionViatico->gastos()->sum('monto_usd');
+        $dineroDisponibleUsd = $relacionViatico->solicitud->saldo_tarjeta + $relacionViatico->solicitud->recargos_tarjeta;
 
         $relacionViatico->update([
-            'total_gastado' => $totalGastado,
-            'saldo_restante' => $dineroDisponible - $totalGastado,
+            'total_gastado' => $totalGastadoUsd,
+            'saldo_restante' => $dineroDisponibleUsd - $totalGastadoUsd,
         ]);
     }
+
 
     /**
      * Compara lo gastado por categoría contra lo precargado en la solicitud
@@ -182,9 +204,10 @@ class RelacionViaticoController extends Controller
         $relacionViatico->loadMissing(['solicitud', 'gastos']);
         $solicitud = $relacionViatico->solicitud;
 
+        // Agrupamos por tipo usando el monto en USD ya calculado por gasto
         $gastadoPorTipo = $relacionViatico->gastos
             ->groupBy('tipo_gasto')
-            ->map(fn ($grupo) => (float) $grupo->sum('monto'));
+            ->map(fn ($grupo) => (float) $grupo->sum('monto_usd'));
 
         $categorias = [
             'peaje' => (float) $solicitud->monto_peaje_precargado,
@@ -198,12 +221,10 @@ class RelacionViaticoController extends Controller
             $comparativo[$tipo] = [
                 'precargado' => round($precargado, 2),
                 'gastado' => round($gastado, 2),
-                'diferencia' => round($precargado - $gastado, 2), // positivo = sobró, negativo = se excedió
+                'diferencia' => round($precargado - $gastado, 2),
             ];
         }
 
-        // Comisión de transferencia y otros no tienen contraparte precargada,
-        // solo se informa lo gastado.
         foreach (['comision_transferencia', 'otros'] as $tipo) {
             $comparativo[$tipo] = [
                 'precargado' => null,
@@ -230,4 +251,5 @@ class RelacionViaticoController extends Controller
             'comparativo' => $this->comparativoPorCategoria($relacionViatico),
         ];
     }
+
 }

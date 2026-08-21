@@ -7,17 +7,21 @@ use App\Models\BaremoCombustible;
 use App\Models\BaremoPeaje;
 use App\Models\Ruta;
 use App\Models\Vehiculo;
+use App\Services\TasaCambioService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Models\SolicitudViatico;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Carbon\Carbon;
 use App\Models\BaremoSobrecargo;
 use App\Models\RelacionViatico;
 
 class SolicitudViaticoController extends Controller
 {
+
+
+    public function __construct(private TasaCambioService $tasaCambioService) {}
+
     public function index(Request $request)
     {
         $query = SolicitudViatico::with(['chofer', 'vehiculo', 'ruta']);
@@ -32,6 +36,11 @@ class SolicitudViaticoController extends Controller
 
         return response()->json($query->latest('fecha_solicitud')->paginate(20));
     }
+
+
+
+
+
 
     public function calcularViaticos(Request $request)
     {
@@ -59,6 +68,8 @@ class SolicitudViaticoController extends Controller
 
         $montoADepositar = max(0, $montos['total'] - $validated['saldo_tarjeta']);
 
+        $tasaInfo = $this->tasaCambioService->obtenerTasaDelDia();
+
         return response()->json([
             'calculos' => [
                 'monto_peaje' => $montos['peaje'],
@@ -68,11 +79,21 @@ class SolicitudViaticoController extends Controller
                 'total_viaticos' => $montos['total'],
                 'saldo_tarjeta' => (float) $validated['saldo_tarjeta'],
                 'monto_a_depositar' => $montoADepositar,
+                // Equivalentes en bolívares a la tasa vigente
+                'tasa_cambio' => $tasaInfo['tasa'],
+                'tasa_actualizada' => $tasaInfo['actualizada'],
+                'fecha_tasa' => $tasaInfo['fecha_tasa'],
+                'monto_peaje_bs' => round($montos['peaje'] * $tasaInfo['tasa'], 2),
+                'monto_comida_bs' => round($montos['comida_total'] * $tasaInfo['tasa'], 2),
+                'monto_combustible_bs' => round($montos['combustible'] * $tasaInfo['tasa'], 2),
+                'total_viaticos_bs' => round($montos['total'] * $tasaInfo['tasa'], 2),
+                'monto_a_depositar_bs' => round($montoADepositar * $tasaInfo['tasa'], 2),
             ],
         ]);
     }
 
-public function store(Request $request)
+
+   public function store(Request $request)
     {
         $validated = $request->validate([
             'chofer_id' => ['required', 'exists:choferes,id'],
@@ -105,6 +126,10 @@ public function store(Request $request)
             $montoADepositar = max(0, $montos['total'] - $validated['saldo_tarjeta']);
             $codigo = $this->generarCodigo();
 
+            // Se congela la tasa vigente el día de la solicitud (hoy).
+            $tasaInfo = $this->tasaCambioService->obtenerTasaDelDia();
+            $tasa = $tasaInfo['tasa'];
+
             $solicitud = SolicitudViatico::create([
                 'codigo' => $codigo,
                 'chofer_id' => $validated['chofer_id'],
@@ -124,11 +149,15 @@ public function store(Request $request)
                 'monto_combustible_precargado' => $montos['combustible'],
                 'monto_total_precargado' => $montos['total'],
                 'monto_a_depositar' => $montoADepositar,
+                'tasa_cambio_solicitud' => $tasa,
+                'monto_peaje_precargado_bs' => round($montos['peaje'] * $tasa, 2),
+                'monto_comida_precargado_bs' => round($montos['comida_total'] * $tasa, 2),
+                'monto_combustible_precargado_bs' => round($montos['combustible'] * $tasa, 2),
+                'monto_total_precargado_bs' => round($montos['total'] * $tasa, 2),
                 'estatus' => 'pendiente',
             ]);
 
-            // La rendición de gastos nace junto con la solicitud, en un módulo aparte.
-            RelacionViatico::create([
+            \App\Models\RelacionViatico::create([
                 'solicitud_viatico_id' => $solicitud->id,
                 'estatus' => 'en_progreso',
                 'total_gastado' => 0,
@@ -256,44 +285,28 @@ public function store(Request $request)
      * Único punto de verdad usado tanto en la previsualización (calcularViaticos)
      * como al momento de guardar la solicitud (store).
      */
-    private function calcularMontosBaremos(int $vehiculoId, int $rutaId, float $litrosDisponibles, array $detalleComidas = []): array
+  private function calcularMontosBaremos(int $vehiculoId, int $rutaId, float $litrosDisponibles, array $detalleComidas = []): array
     {
+        // SIN CAMBIOS — sigue trabajando 100% en USD, que es la moneda base de los baremos
         $ruta = Ruta::findOrFail($rutaId);
         $vehiculo = Vehiculo::findOrFail($vehiculoId);
 
-        // --- Peaje: baremo activo para ESE vehículo × número de peajes de la ruta ---
-        $baremoPeaje = BaremoPeaje::query()
-            ->where('activo', true)
-            ->where('vehiculo_id', $vehiculoId)
-            ->first();
-
+        $baremoPeaje = BaremoPeaje::query()->where('activo', true)->where('vehiculo_id', $vehiculoId)->first();
         $montoPeaje = ($baremoPeaje->costo_peaje ?? 0) * ($ruta->numero_peajes ?? 0);
 
-        // --- Comida: único baremo activo del sistema, aplicado por comida marcada en cada día ---
         $baremoComida = BaremoComida::query()->where('activo', true)->first();
-
         $montoComidaTotal = 0;
         foreach ($detalleComidas as $dia) {
-            if (!empty($dia['desayuno'])) {
-                $montoComidaTotal += $baremoComida->monto_desayuno ?? 0;
-            }
-            if (!empty($dia['almuerzo'])) {
-                $montoComidaTotal += $baremoComida->monto_almuerzo ?? 0;
-            }
-            if (!empty($dia['cena'])) {
-                $montoComidaTotal += $baremoComida->monto_cena ?? 0;
-            }
+            if (!empty($dia['desayuno'])) $montoComidaTotal += $baremoComida->monto_desayuno ?? 0;
+            if (!empty($dia['almuerzo'])) $montoComidaTotal += $baremoComida->monto_almuerzo ?? 0;
+            if (!empty($dia['cena'])) $montoComidaTotal += $baremoComida->monto_cena ?? 0;
         }
 
-        // --- Combustible: litros faltantes × precio_litro del baremo activo ---
         $baremoCombustible = BaremoCombustible::query()->where('activo', true)->first();
-
         $rendimiento = (float) ($vehiculo->promedio_consumo_cache ?? 0);
         $distanciaRuta = (float) ($ruta->distancia_estimada_km ?? 0);
-
         $litrosNecesarios = $rendimiento > 0 ? ($distanciaRuta / $rendimiento) : 0;
         $litrosFaltantes = max(0, $litrosNecesarios - $litrosDisponibles);
-
         $montoCombustible = $litrosFaltantes * ($baremoCombustible->precio_litro ?? 0);
 
         return [
@@ -304,6 +317,8 @@ public function store(Request $request)
             'total' => round($montoPeaje + $montoComidaTotal + $montoCombustible, 2),
         ];
     }
+
+
 
     private function generarCodigo(): string
     {
@@ -377,11 +392,17 @@ public function store(Request $request)
 
         $montoADepositar = max(0, $total - $solicitudViatico->saldo_tarjeta);
 
+        // Recalculamos también el equivalente en Bs usando la tasa YA congelada de la solicitud
+        // (no se vuelve a consultar la tasa del día actual, se respeta la del momento de creación).
+        $tasa = (float) ($solicitudViatico->tasa_cambio_solicitud ?? 0);
+
         $solicitudViatico->update([
             'monto_total_precargado' => $total,
             'monto_a_depositar' => $montoADepositar,
+            'monto_total_precargado_bs' => round($total * $tasa, 2),
         ]);
     }
+
 
     public function descargarPdf(SolicitudViatico $solicitudViatico)
     {
