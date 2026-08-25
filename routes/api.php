@@ -99,8 +99,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/solicitudes-viaticos/{solicitudViatico}/sobrecargos', [SolicitudViaticoController::class, 'agregarSobrecargo']);
         Route::delete('/solicitudes-viaticos/{solicitudViatico}/sobrecargos/{sobrecargo}', [SolicitudViaticoController::class, 'eliminarSobrecargo']);
         
-        // PDF
-        Route::get('/solicitudes-viaticos/{solicitudViatico}/pdf', [SolicitudViaticoController::class, 'descargarPdf']);
+        // ANTES: Route::get('solicitudes-viatico/{solicitudViatico}/pdf', [SolicitudViaticoController::class, 'descargarPdf']);
+        Route::get('solicitudes-viaticos/{solicitudViatico}/excel', [SolicitudViaticoController::class, 'descargarExcel']);
+
+        Route::post('/solicitudes-viaticos/{solicitudViatico}/comprobante', [SolicitudViaticoController::class, 'subirComprobanteTarjeta']);
     });
 
     // ==========================================
