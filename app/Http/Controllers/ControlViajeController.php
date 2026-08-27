@@ -13,8 +13,8 @@ class ControlViajeController extends Controller
 
     public function index(Request $request)
     {
-        $query = ControlViaje::with(['vehiculo', 'chofer', 'ruta']);
-
+         $query = ControlViaje::with(['vehiculo', 'chofer', 'ruta', 'relacionViatico.solicitud']);
+         
         if ($request->filled('vehiculo_id')) {
             $query->where('vehiculo_id', $request->vehiculo_id);
         }
@@ -26,30 +26,38 @@ class ControlViajeController extends Controller
         return response()->json($query->latest('fecha_inicio')->paginate(20));
     }
 
-    public function store(Request $request)
+        public function store(Request $request)
     {
         $validated = $request->validate([
             'vehiculo_id' => ['required', 'exists:vehiculos,id'],
             'chofer_id' => ['required', 'exists:choferes,id'],
             'ruta_id' => ['nullable', 'exists:rutas,id'],
             'solicitud_viatico_id' => ['nullable', 'exists:solicitud_viaticos,id'],
+            'relacion_viatico_id' => ['required', 'exists:relacion_viaticos,id'], // OBLIGATORIO
             'fecha_inicio' => ['required', 'date'],
             'km_inicial' => ['required', 'numeric', 'min:0'],
             'lts_inicial' => ['required', 'numeric', 'min:0'],
             'medida_inicial' => ['nullable', 'numeric'],
         ]);
 
+        // Opcional: verificar que la relación no tenga ya un viaje
+        $yaTieneViaje = ControlViaje::where('relacion_viatico_id', $validated['relacion_viatico_id'])->exists();
+        abort_if($yaTieneViaje, 422, 'La relación seleccionada ya tiene un viaje vinculado.');
+
         $viaje = ControlViaje::create([
             ...$validated,
             'estatus' => 'en_curso',
         ]);
 
-        return response()->json($viaje->load(['vehiculo', 'chofer']), 201);
+        return response()->json($viaje->load(['vehiculo', 'chofer', 'relacionViatico']), 201);
     }
+
 
     public function show(ControlViaje $controlViaje)
     {
-        return response()->json($controlViaje->load(['vehiculo', 'chofer', 'ruta', 'surtidos']));
+        return response()->json(
+            $controlViaje->load(['vehiculo', 'chofer', 'ruta', 'surtidos', 'relacionViatico'])
+        );
     }
 
     public function finalizar(Request $request, ControlViaje $controlViaje)

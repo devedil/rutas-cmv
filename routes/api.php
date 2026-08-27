@@ -128,6 +128,9 @@ Route::middleware('auth:sanctum')->group(function () {
         
         // Flujo de estados
         Route::patch('/relaciones-viaticos/{relacionViatico}/enviar-revision', [RelacionViaticoController::class, 'enviarRevision']);
+
+        // Endpoint para listar relaciones disponibles para selección al crear un viaje
+        Route::get('/relacion-viaticos/seleccion', [RelacionViaticoController::class, 'listarParaSeleccion']);
     });
 
     // ==========================================
@@ -140,20 +143,22 @@ Route::middleware('auth:sanctum')->group(function () {
     // ==========================================
     // 5. LECTURA Y CONSULTAS (Agrupado)
     // ==========================================
-    Route::middleware('permission:viaticos.ver')->group(function () {
-        // Solicitudes
-        Route::get('/solicitudes-viaticos', [SolicitudViaticoController::class, 'index']);
-        Route::get('/solicitudes-viaticos/{solicitudViatico}', [SolicitudViaticoController::class, 'show']);
-        
-        // Relaciones
-        Route::get('/relaciones-viaticos', [RelacionViaticoController::class, 'index']);
-        
-        // ATENCIÓN: Esta ruta debe ir antes de {relacionViatico} para que no sea interceptada como un ID
-        Route::get('/relaciones-viaticos/por-solicitud/{solicitud}', [RelacionViaticoController::class, 'porSolicitud']);
-        
-        Route::get('/relaciones-viaticos/{relacionViatico}', [RelacionViaticoController::class, 'show']);
-        Route::get('/relaciones-viaticos/{relacionViatico}/pdf', [RelacionViaticoController::class, 'descargarPdf']);
-    });
+   Route::middleware('permission:viaticos.ver')->group(function () {
+    // Solicitudes
+    Route::get('/solicitudes-viaticos', [SolicitudViaticoController::class, 'index']);
+    Route::get('/solicitudes-viaticos/{solicitudViatico}', [SolicitudViaticoController::class, 'show']);
+    
+    // Relaciones
+    Route::get('/relaciones-viaticos', [RelacionViaticoController::class, 'index']);
+    
+    // Rutas específicas ANTES que las dinámicas
+    Route::get('/relaciones-viaticos/por-solicitud/{solicitud}', [RelacionViaticoController::class, 'porSolicitud']);
+    Route::get('/relaciones-viaticos/seleccion', [RelacionViaticoController::class, 'listarParaSeleccion']);
+    
+    // Ruta dinámica (debe ir después)
+    Route::get('/relaciones-viaticos/{relacionViatico}', [RelacionViaticoController::class, 'show']);
+    Route::get('relaciones-viaticos/{relacionViatico}/excel', [RelacionViaticoController::class, 'descargarExcel']);
+});
     
     /*
     |----------------------------------------------------------------------

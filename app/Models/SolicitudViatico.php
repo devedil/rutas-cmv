@@ -29,6 +29,9 @@ class SolicitudViatico extends Model
         'recargos_tarjeta_bs',
         'recargos_tarjeta_usd',
         'monto_peaje_precargado',
+        'monto_caletero_precargado',        // <-- AGREGAR
+        'monto_otros_precargado',  
+        
         'monto_comida_precargado',
         'monto_combustible_precargado',
         'monto_total_precargado',
@@ -41,9 +44,13 @@ class SolicitudViatico extends Model
         'aprobado_at',
         'observaciones',
         'tasa_cambio_solicitud',
+        'numero_expediente',
         'monto_peaje_precargado_bs',
         'monto_comida_precargado_bs',
         'monto_combustible_precargado_bs',
+        'monto_caletero_precargado_bs',     // <-- AGREGAR
+        'monto_otros_precargado_bs',        // <-- AGREGAR
+        'monto_otros_precargado',
         'monto_total_precargado_bs',
     ];
 
@@ -72,7 +79,7 @@ class SolicitudViatico extends Model
             'monto_peaje_precargado_bs' => 'decimal:2',
             'monto_comida_precargado_bs' => 'decimal:2',
             'monto_combustible_precargado_bs' => 'decimal:2',
-            'monto_total_precargado_bs' => 'decimal:2',
+           // 'monto_total_precargado_bs' => 'decimal:2',
             'monto_caletero_precargado' => 'decimal:2',
             'monto_otros_precargado' => 'decimal:2',
             'monto_caletero_precargado_bs' => 'decimal:2',

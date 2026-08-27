@@ -31,6 +31,7 @@ class ControlViaje extends Model
         'promedio_consumo',
         'margen_diferencia',
         'estatus',
+        'relacion_viatico_id',
     ];
 
     protected function casts(): array
@@ -65,4 +66,10 @@ class ControlViaje extends Model
     {
         return $this->hasMany(ResumenSurtido::class);
     }
+
+        public function relacionViatico()
+    {
+        return $this->belongsTo(RelacionViatico::class);
+    }
+
 }

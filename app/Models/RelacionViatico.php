@@ -47,4 +47,9 @@ class RelacionViatico extends Model
     {
         return $this->belongsTo(User::class, 'revisado_por');
     }
+
+        public function controlViaje()
+    {
+        return $this->hasOne(ControlViaje::class);
+    }
 }
